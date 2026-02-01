@@ -308,7 +308,7 @@ podman run -d --name vllm-medgemma \
 
 ---
 
-## � Citation
+## 📝 Citation
 
 If you use this work or refer to the MedGemma Impact Challenge, please cite it as follows:
 
