@@ -324,7 +324,7 @@ If you use this work or refer to the MedGemma Impact Challenge, please cite it a
 
 ---
 
-## �📞 Contact & Submission
+## 📞 Contact & Submission
 
 **Challenge:** [MedGemma Impact Challenge 2025](https://www.kaggle.com/competitions/medgemma-impact-challenge)  
 **Demo Video:** [YouTube - MedGemma FHIR-Bridge Demo](https://www.youtube.com/watch?v=TzDQ-QYOCz4)  
