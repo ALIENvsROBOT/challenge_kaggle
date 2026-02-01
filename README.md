@@ -308,7 +308,23 @@ podman run -d --name vllm-medgemma \
 
 ---
 
-## 📞 Contact & Submission
+## � Citation
+
+If you use this work or refer to the MedGemma Impact Challenge, please cite it as follows:
+
+```bibtex
+@misc{med-gemma-impact-challenge,
+    author = {Fereshteh Mahvar and Yun Liu and Daniel Golden and Fayaz Jamil and Sunny Jansen and Can Kirmizi and Rory Pilgrim and David F. Steiner and Andrew Sellergren and Richa Tiwari and Sunny Virmani and Liron Yatziv and Rebecca Hemenway and Yossi Matias and Ronit Levavi Morad and Avinatan Hassidim and Shravya Shetty and María Cruz},
+    title = {The MedGemma Impact Challenge},
+    year = {2026},
+    howpublished = {\url{https://kaggle.com/competitions/med-gemma-impact-challenge}},
+    note = {Kaggle}
+}
+```
+
+---
+
+## �📞 Contact & Submission
 
 **Challenge:** [MedGemma Impact Challenge 2025](https://www.kaggle.com/competitions/medgemma-impact-challenge)  
 **Demo Video:** [YouTube - MedGemma FHIR-Bridge Demo](https://www.youtube.com/watch?v=TzDQ-QYOCz4)  
