@@ -1,7 +1,7 @@
 # MedGemma FHIR-Bridge: Autonomous Medical Data Standardization Pipeline
 
 [![License: CC BY 4.0](https://img.shields.io/badge/License-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
-[![Model: MedGemma 1.5](<https://img.shields.io/badge/Model-MedGemma%201.5%20(4B)-blue>)]([https://kaggle.com/models/google/medgemma](https://huggingface.co/google/medgemma-1.5-4b-it))
+[![Model: MedGemma 1.5](https://img.shields.io/badge/Model-MedGemma%201.5-blue)](https://huggingface.co/google/medgemma-1.5-4b-it)
 [![Standard: FHIR R4](https://img.shields.io/badge/Standard-HL7%20FHIR%20R4-orange)](https://hl7.org/fhir/)
 [![Platform: Edge](https://img.shields.io/badge/Platform-Edge%20Native-green)]()
 
