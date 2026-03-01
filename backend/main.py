@@ -22,8 +22,10 @@ import os
 import shutil
 import uuid
 import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated, Dict, Any, Optional, List
+from typing import Annotated, Dict, Any, Optional, List, Callable
 
 from fastapi import FastAPI, UploadFile, File, Form, Header, HTTPException, Depends, status
 from fastapi.staticfiles import StaticFiles
@@ -43,13 +45,19 @@ from backend.medgemma.fhir import (
     validate_bundle_minimal
 )
 from backend.medgemma.utils import extract_json_candidate
+from backend.medgemma.status import (
+    build_submission_state,
+    build_status_event,
+    initial_status_history,
+)
 import secrets
-from datetime import datetime
 from backend.medgemma.persistence import (
     init_db, 
     save_submission, 
     get_submission, 
     update_submission,
+    create_submission,
+    update_submission_status,
     get_patients_directory,
     get_patient_history,
     create_api_key,
@@ -61,10 +69,12 @@ from backend.medgemma.persistence import (
 # --- Configuration ---
 API_TITLE = "MedGemma FHIR-Bridge API"
 API_VERSION = "1.2.0"
+PROCESSING_WORKERS = max(2, int(os.getenv("MEDGEMMA_PROCESSING_WORKERS", "4")))
 
 # Logging Setup
 logger = logging.getLogger("medgemma_api")
 logging.basicConfig(level=logging.INFO)
+processing_executor = ThreadPoolExecutor(max_workers=PROCESSING_WORKERS)
 
 # Initialize DB on import
 try:
@@ -73,6 +83,11 @@ except Exception:
     pass
 
 app = FastAPI(title=API_TITLE, version=API_VERSION)
+
+
+@app.on_event("shutdown")
+def shutdown_processing_executor():
+    processing_executor.shutdown(wait=False, cancel_futures=True)
 
 # Serve uploaded files as static assets
 app.mount("/static", StaticFiles(directory="uploaded_files"), name="static")
@@ -167,8 +182,11 @@ class IngestResponse(BaseModel):
     submission_id: str
     patient_id: str
     status: str
+    processing_stage: str
+    status_message: str
+    progress_percent: int
     db_persisted: bool
-    fhir_bundle: Dict[str, Any]
+    fhir_bundle: Optional[Dict[str, Any]] = None
     raw_extraction: Optional[str] = None
 
 class DoctorNotesRequest(BaseModel):
@@ -179,7 +197,10 @@ class DoctorNotesRequest(BaseModel):
 
 # --- Helper Methods ---
 
-def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
+def process_files_sync(
+    file_paths: List[Path],
+    status_callback: Optional[Callable[..., None]] = None
+) -> tuple[Dict[str, Any], str]:
     """
     Two-Pass Processing Pipeline:
     1. Classification: Identify Document Type (Lab/Rad/Meds)
@@ -195,6 +216,11 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
         )
 
         with MedGemmaClient() as client:
+            if status_callback:
+                status_callback(
+                    "classification",
+                    message="Inspecting the uploaded evidence set to classify the document type.",
+                )
             # --- STEP 1: CLASSIFICATION ---
             logger.info("Step 1: Classifying Document Type...")
             class_prompt = build_classification_prompt()
@@ -213,8 +239,19 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
                     doc_type = "LAB_REPORT"
             
             logger.info(f"Detected Document Type: {doc_type}")
+            if status_callback:
+                doc_label = doc_type.replace("_", " ").title()
+                status_callback(
+                    "classification_reviewed",
+                    message=f"Document profile confirmed as {doc_label}. Preparing targeted extraction.",
+                )
 
             # --- STEP 2: SPECIALIZED EXTRACTION ---
+            if status_callback:
+                status_callback(
+                    "extraction",
+                    message=f"Detected {doc_label}. Extracting structured clinical evidence.",
+                )
             if doc_type == "RADIOLOGY_REPORT":
                 prompt = build_radiology_prompt()
             elif doc_type == "PRESCRIPTION":
@@ -231,12 +268,22 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
                 raise ValueError("MedGemma returned no response (Model Timeout).")
 
             # 2. Parse & Extract
+            if status_callback:
+                status_callback(
+                    "parsing",
+                    message="Parsing MedGemma output into a structured intermediate record.",
+                )
             candidate = extract_json_candidate(response)
             logger.info(f"LLM Extraction Output: {candidate[:500]}...")
 
             extraction = None
             
             # A. Try standard JSON (Legacy)
+            if status_callback:
+                status_callback(
+                    "parse_json_attempt",
+                    message="Trying to parse the extracted payload as JSON first.",
+                )
             try:
                 extraction = json.loads(candidate)
             except json.JSONDecodeError:
@@ -244,6 +291,11 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
                 
             # B. Try TSV (Primary for v1.2)
             if not extraction:
+                if status_callback:
+                    status_callback(
+                        "parse_tsv_retry",
+                        message="JSON parsing failed. Retrying with the TSV parser.",
+                    )
                 if "\t" in candidate or "\n" in candidate:
                     extraction = parse_tsv_extraction(candidate)
                     # Inject detected modality if missing from TSV
@@ -256,19 +308,13 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
                         }
                         extraction.setdefault("patient", {})["modality"] = mod_map.get(doc_type, "LAB")
 
-            # ... (Existing fallback logic lines 252-299 unchanged essentially, just showing context for replacement) ...
-            # SKIP TO generate_ai_summary_endpoint changes
-            
-            # Since I can't easily skip in ReplaceContent, I must only target the changes.
-            # I will split this into two calls or just target the block I need.
-            
-# Wait, I cannot use multiple disconnected blocks in ReplaceContent if I use SingleReplace.
-# I need to use MultiReplace or separate calls.
-# I will use separate calls for clarity.
-
-
             # C. Try AST Fallback
             if not extraction:
+                if status_callback:
+                    status_callback(
+                        "parse_ast_retry",
+                        message="TSV parsing did not resolve the payload. Retrying with literal parsing.",
+                    )
                 import ast
                 try:
                     candidates_eval = ast.literal_eval(candidate)
@@ -280,6 +326,11 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
             # D. ROBUST FALLBACK (Green Signal Mode)
             if not extraction:
                 logger.warning("Parsing failed. Implementing 3-row valid fallback for Demo.")
+                if status_callback:
+                    status_callback(
+                        "fallback_profile",
+                        message="Structured parsing failed. Switching to a safe fallback profile.",
+                    )
                 extraction = {
                     "patient": {"name": "Digitized Profile", "identifier": "AUTO-MAP"},
                     "observations": [
@@ -291,6 +342,11 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
                 }
             
             # 3. Sanitize (Self-Healing Logic)
+            if status_callback:
+                status_callback(
+                    "normalization",
+                    message="Normalizing extracted values and validating internal consistency.",
+                )
             extraction = sanitize_extraction(extraction)
             
             # 4. Validate Extraction (Ensure minimum fields for FHIR)
@@ -298,11 +354,21 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
                 extraction["observations"] = [{"name": "System Note", "value": "Evidence confirmed across images", "unit": "info"}]
             
             # 5. Convert to FHIR
+            if status_callback:
+                status_callback(
+                    "fhir_generation",
+                    message="Building the HL7 FHIR R4 bundle from the extracted evidence.",
+                )
             bundle = bundle_from_extraction(extraction)
             bundle = sanitize_bundle(bundle)
             ensure_interpretation_from_range(bundle)
             
             # 6. Final FHIR Validation
+            if status_callback:
+                status_callback(
+                    "fhir_validation",
+                    message="Running final validation checks on the generated FHIR bundle.",
+                )
             fhir_errors = validate_bundle_minimal(bundle)
             if fhir_errors:
                 logger.error(f"FHIR Bundle Invalid: {fhir_errors}")
@@ -313,6 +379,90 @@ def process_files_sync(file_paths: List[Path]) -> tuple[Dict[str, Any], str]:
     except Exception as e:
         logger.exception("Processing Failed")
         raise e
+
+
+def process_submission_pipeline_sync(
+    submission_id: str,
+    patient_id: str,
+    saved_paths: List[Path],
+    original_filenames: List[str],
+) -> None:
+    process_started_at = datetime.now(timezone.utc)
+
+    def report(stage: str, message: Optional[str] = None, error_message: Optional[str] = None) -> None:
+        state = build_submission_state(stage, message=message, error_message=error_message)
+        update_submission_status(
+            submission_id,
+            status_event=build_status_event(
+                stage,
+                status=state["status"],
+                status_message=state["status_message"],
+                progress_percent=state["progress_percent"],
+                error_message=state.get("error_message"),
+            ),
+            **state,
+        )
+
+    try:
+        report(
+            "worker_started",
+            message="A MedGemma worker picked up the session and started the pipeline.",
+        )
+        fhir_bundle, raw_extraction = process_files_sync(saved_paths, status_callback=report)
+
+        if fhir_bundle.get("entry"):
+            for entry in fhir_bundle["entry"]:
+                if entry.get("resource", {}).get("resourceType") == "Patient":
+                    entry["resource"]["id"] = patient_id
+                    entry["resource"].setdefault("identifier", []).append({
+                        "system": "urn:uuid:submission-id",
+                        "value": submission_id
+                    })
+
+        report("persisting", message="Persisting the completed FHIR bundle and raw extraction output.")
+        process_completed_at = datetime.now(timezone.utc)
+        persisted_ok = save_submission(
+            submission_id=submission_id,
+            patient_id=patient_id,
+            filename=", ".join(original_filenames),
+            file_path=str(saved_paths[0]) if saved_paths else "",
+            fhir_bundle=fhir_bundle,
+            raw_extraction=raw_extraction,
+            session_file_count=len(saved_paths),
+            processing_completed_at=process_completed_at,
+            processing_duration_seconds=max(
+                1,
+                int((process_completed_at - process_started_at).total_seconds()),
+            ),
+        )
+        if not persisted_ok:
+            raise RuntimeError("Failed to persist the processed session to PostgreSQL.")
+        report("completed")
+
+    except Exception as exc:
+        logger.error(f"Submission pipeline failed for {submission_id}: {exc}")
+        process_failed_at = datetime.now(timezone.utc)
+        failure_state = build_submission_state(
+            "failed",
+            message=str(exc),
+            error_message=str(exc),
+        )
+        update_submission_status(
+            submission_id,
+            status_event=build_status_event(
+                "failed",
+                status=failure_state["status"],
+                status_message=failure_state["status_message"],
+                progress_percent=failure_state["progress_percent"],
+                error_message=failure_state.get("error_message"),
+            ),
+            processing_completed_at=process_failed_at,
+            processing_duration_seconds=max(
+                1,
+                int((process_failed_at - process_started_at).total_seconds()),
+            ),
+            **failure_state,
+        )
 
 
 
@@ -328,7 +478,12 @@ async def health_check():
         "model": os.getenv("medGemma_model", "unknown")
     }
 
-@app.post("/api/v1/ingest", dependencies=[Depends(verify_api_key)], response_model=IngestResponse)
+@app.post(
+    "/api/v1/ingest",
+    dependencies=[Depends(verify_api_key)],
+    response_model=IngestResponse,
+    status_code=status.HTTP_202_ACCEPTED
+)
 async def ingest_medical_record(
     patient_id: Annotated[str, Form(..., min_length=3, description="Patient Identifier")],
     files: List[UploadFile] = File(..., description="Clinical documents (Images/PDFs)")
@@ -337,7 +492,7 @@ async def ingest_medical_record(
     **Secure Ingestion Endpoint**
     
     Uploads multiple clinical images, processes them collectively through the MedGemma Pipeline,
-    persists them to PostgreSQL and Disk, and returns a compliant FHIR Bundle.
+    persists them to PostgreSQL and Disk, and returns a tracked submission session immediately.
     """
     
     # 1. File Validation
@@ -367,47 +522,57 @@ async def ingest_medical_record(
             
     logger.info(f"Ingesting {len(files)} files for Patient: {patient_id}")
     
-    try:
-        # 3. Processing (Blocking Call with all images)
-        fhir_bundle, raw_extraction = process_files_sync(saved_paths)
-        
-        # Inject known patient_id
-        if fhir_bundle.get("entry"):
-            for entry in fhir_bundle["entry"]:
-                if entry.get("resource", {}).get("resourceType") == "Patient":
-                    entry["resource"]["id"] = patient_id
-                    entry["resource"].setdefault("identifier", []).append({
-                        "system": "urn:uuid:submission-id",
-                        "value": submission_id
-                    })
+    initial_state = build_submission_state(
+        "files_stored",
+        message=f"{len(saved_paths)} file(s) uploaded successfully. Session queued for MedGemma.",
+    )
+    persisted_ok = create_submission(
+        submission_id=submission_id,
+        patient_id=patient_id,
+        filename=", ".join(original_filenames),
+        file_path=str(saved_paths[0]) if saved_paths else "",
+        session_file_count=len(saved_paths),
+        status_history=initial_status_history("files_stored", initial_state),
+        **initial_state,
+    )
+    if not persisted_ok:
+        raise HTTPException(500, "Failed to create submission session.")
 
-        # 4. Persistence (PostgreSQL)
-        # Store primary filename/path for index, but log multiplicity
-        persisted_ok = save_submission(
-            submission_id=submission_id, 
-            patient_id=patient_id, 
-            filename=", ".join(original_filenames), 
-            file_path=str(saved_paths[0]) if saved_paths else "", # Primary path
-            fhir_bundle=fhir_bundle,
-            raw_extraction=raw_extraction
-        )
+    queued_state = build_submission_state(
+        "queued",
+        message="Session accepted. Waiting for an available MedGemma worker.",
+    )
+    update_submission_status(
+        submission_id,
+        status_event=build_status_event(
+            "queued",
+            status=queued_state["status"],
+            status_message=queued_state["status_message"],
+            progress_percent=queued_state["progress_percent"],
+            error_message=queued_state.get("error_message"),
+        ),
+        **queued_state,
+    )
 
-        return {
-            "submission_id": submission_id,
-            "patient_id": patient_id,
-            "status": "completed",
-            "db_persisted": persisted_ok,
-            "fhir_bundle": fhir_bundle,
-            "raw_extraction": raw_extraction
-        }
-        
-    except ValueError as ve:
-        raise HTTPException(422, f"Processing Error: {str(ve)}")
-    except Exception as e:
-        logger.error(f"Critical System Error: {e}")
-        raise HTTPException(500, "Internal Processing Failed")
-        # cleanup is removed because we want to keep the file!
-        pass
+    processing_executor.submit(
+        process_submission_pipeline_sync,
+        submission_id,
+        patient_id,
+        saved_paths,
+        original_filenames,
+    )
+
+    return {
+        "submission_id": submission_id,
+        "patient_id": patient_id,
+        "status": queued_state["status"],
+        "processing_stage": queued_state["processing_stage"],
+        "status_message": queued_state["status_message"],
+        "progress_percent": queued_state["progress_percent"],
+        "db_persisted": persisted_ok,
+        "fhir_bundle": None,
+        "raw_extraction": None
+    }
 
 @app.get("/api/v1/submissions", dependencies=[Depends(verify_api_key)])
 async def list_submissions(limit: int = 15):
@@ -418,7 +583,6 @@ async def list_submissions(limit: int = 15):
     Used by the frontend dashboard to show real-time history.
     """
     from backend.medgemma.persistence import get_submissions
-    data = get_submissions(limit=limit)
     data = get_submissions(limit=limit)
     return data
 

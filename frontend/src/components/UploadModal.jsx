@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { motion as Motion, AnimatePresence } from 'framer-motion';
-import { Upload, User, FileText } from 'lucide-react';
+import { Upload, User, FileText, LoaderCircle, AlertTriangle } from 'lucide-react';
 import { useDropzone } from 'react-dropzone';
 
-const UploadModal = ({ show, onClose, onStartProcess }) => {
+const UploadModal = ({ show, onClose, onStartProcess, isSubmitting = false, submissionError = '' }) => {
   const [patientId, setPatientId] = useState('');
   const [files, setFiles] = useState([]);
 
@@ -25,7 +25,8 @@ const UploadModal = ({ show, onClose, onStartProcess }) => {
     accept: {
       'image/*': ['.jpeg', '.jpg', '.png', '.webp']
     },
-    multiple: true
+    multiple: true,
+    disabled: isSubmitting
   });
 
   const removeFile = (index, e) => {
@@ -33,10 +34,14 @@ const UploadModal = ({ show, onClose, onStartProcess }) => {
     setFiles(prev => prev.filter((_, i) => i !== index));
   };
 
-  const handleSubmit = () => {
-    onStartProcess(patientId, files);
-    setPatientId('');
-    setFiles([]);
+  const handleSubmit = async () => {
+    try {
+      await onStartProcess(patientId.trim(), files);
+      setPatientId('');
+      setFiles([]);
+    } catch {
+      // Submission errors are rendered by the parent so the user can retry immediately.
+    }
   };
 
   return (
@@ -46,7 +51,7 @@ const UploadModal = ({ show, onClose, onStartProcess }) => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          onClick={onClose}
+          onClick={isSubmitting ? undefined : onClose}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
         >
           <Motion.div 
@@ -61,6 +66,7 @@ const UploadModal = ({ show, onClose, onStartProcess }) => {
               <h3 className="text-lg font-semibold text-white">Upload Patient Records</h3>
               <button 
                 onClick={onClose}
+                disabled={isSubmitting}
                 className="text-muted-foreground hover:text-white transition-colors p-1"
               >
                 <span className="text-xl">×</span>
@@ -136,12 +142,24 @@ const UploadModal = ({ show, onClose, onStartProcess }) => {
                 </div>
               </div>
 
+              {submissionError && (
+                <div className="flex items-start gap-3 rounded-2xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-100">
+                  <AlertTriangle size={16} className="mt-0.5 shrink-0 text-red-300" />
+                  <span>{submissionError}</span>
+                </div>
+              )}
+
               <button 
                 onClick={handleSubmit}
-                disabled={!patientId || files.length === 0}
-                className="w-full py-3.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold rounded-xl transition-all shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+                disabled={isSubmitting || !patientId.trim() || files.length === 0}
+                className="w-full py-3.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold rounded-xl transition-all shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed mt-2 flex items-center justify-center gap-2"
               >
-                 {files.length > 0 ? `Process ${files.length} Record(s)` : 'Process & Digitize'}
+                 {isSubmitting ? (
+                   <>
+                     <LoaderCircle size={18} className="animate-spin" />
+                     Queueing Session...
+                   </>
+                 ) : files.length > 0 ? `Process ${files.length} Record(s)` : 'Process & Digitize'}
               </button>
             </div>
           </Motion.div>

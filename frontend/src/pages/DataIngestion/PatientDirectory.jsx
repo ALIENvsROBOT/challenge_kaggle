@@ -13,6 +13,13 @@ import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { fetchPatients, fetchPatientHistory, getStoredApiKeys } from '../../services/api';
 import FHIRViewer from '../../components/FHIRViewer/FHIRViewer';
 
+const HISTORY_STATUS_STYLES = {
+  queued: 'border-amber-500/30 text-amber-300',
+  processing: 'border-cyan-500/30 text-cyan-300',
+  completed: 'border-emerald-500/30 text-emerald-400',
+  failed: 'border-red-500/30 text-red-400',
+};
+
 const PatientDirectory = ({ refreshTrigger, initialSearchTerm = '' }) => {
   const [view, setView] = useState('directory'); // 'directory' | 'history'
   const [patients, setPatients] = useState([]);
@@ -197,8 +204,12 @@ const PatientDirectory = ({ refreshTrigger, initialSearchTerm = '' }) => {
                         {history.map((record) => (
                             <div 
                                 key={record.id}
-                                onClick={() => setSelectedSubmission(record)}
-                                className="p-4 rounded-xl bg-white/5 border border-white/5 hover:border-primary/50 hover:bg-white/10 transition-all cursor-pointer flex items-center justify-between group"
+                                onClick={() => record.status === 'completed' && setSelectedSubmission(record)}
+                                className={`p-4 rounded-xl bg-white/5 border border-white/5 transition-all flex items-center justify-between group ${
+                                  record.status === 'completed'
+                                    ? 'hover:border-primary/50 hover:bg-white/10 cursor-pointer'
+                                    : 'cursor-default opacity-90'
+                                }`}
                             >
                                 <div className="flex items-center gap-4">
                                      {/* Thumbnail or Icon */}
@@ -215,9 +226,7 @@ const PatientDirectory = ({ refreshTrigger, initialSearchTerm = '' }) => {
                                         </h4>
                                         <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
                                             <span className="flex items-center gap-1"><Clock size={10} /> {new Date(record.created_at).toLocaleString()}</span>
-                                            <span className={`px-1.5 py-0.5 rounded-full border text-[10px] uppercase ${
-                                                record.status === 'completed' ? 'border-emerald-500/30 text-emerald-400' : 'border-red-500/30 text-red-400'
-                                            }`}>
+                                            <span className={`px-1.5 py-0.5 rounded-full border text-[10px] uppercase ${HISTORY_STATUS_STYLES[record.status] || HISTORY_STATUS_STYLES.processing}`}>
                                                 {record.status}
                                             </span>
                                         </div>

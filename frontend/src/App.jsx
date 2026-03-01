@@ -12,14 +12,8 @@ import { ingestMedicalRecord, autoProvisionApiKey } from './services/api';
  */
 function App() {
   const [activeNav, setActiveNav] = useState('dashboard');
-  const [isProcessing, setIsProcessing] = useState(false);
-  
-  // Persistent Logs Logic
-  const [logs, setLogs] = useState(() => {
-    const saved = localStorage.getItem('medgemma_activity_logs');
-    return saved ? JSON.parse(saved) : [];
-  });
-  
+  const [isSubmittingUpload, setIsSubmittingUpload] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [time, setTime] = useState(new Date().toLocaleTimeString());
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -37,20 +31,6 @@ function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Save logs to localStorage whenever they change
-  useEffect(() => {
-    localStorage.setItem('medgemma_activity_logs', JSON.stringify(logs));
-  }, [logs]);
-
-  const log = (msg) => {
-    const time = new Date().toLocaleTimeString('en-US', {hour12:false});
-    setLogs(prev => {
-        // Keep only last 50 logs to prevent localStorage fill-up
-        const updated = [...prev, { message: msg, time }];
-        return updated.slice(-50);
-    });
-  };
-
   // Auto-provision key on startup
   useEffect(() => {
     autoProvisionApiKey().then(key => {
@@ -59,8 +39,8 @@ function App() {
   }, []);
 
   const handleStartProcess = async (patientId, files) => {
-    setShowUploadModal(false);
-    setIsProcessing(true);
+    setUploadError('');
+    setIsSubmittingUpload(true);
 
     // Get or Provision API Key
     let activeKeyObj = await autoProvisionApiKey();
@@ -73,42 +53,28 @@ function App() {
     }
 
     if (!activeKeyObj) {
-        log("Error: Failed to obtain valid API Key from backend.");
-        setIsProcessing(false);
-        return;
+        const error = new Error("Failed to obtain a valid API key from the backend.");
+        setUploadError(error.message);
+        setIsSubmittingUpload(false);
+        throw error;
     }
     const activeKey = activeKeyObj.key;
-    
-    // Log new key generation if relevant
-    if (activeKeyObj.name.includes('Frontend Client')) {
-        // We don't need to log every time, just if it was newly created (implicit logic in autoProvision)
-        // But here we just assume it works.
-    }
 
     try {
-        log(`Processing ${files.length} record(s) for Patient: ${patientId}...`);
-        
         if (files.length === 0) {
              throw new Error("No files selected");
         }
-        
-        log(`Sending collective query to vLLM (MedGemma Matrix)...`);
-        
-        const result = await ingestMedicalRecord(patientId, files, activeKey);
-        
-        log(`Success: Batch Bundle ${result.submission_id.slice(0,8)} processed.`);
-        if (result.db_persisted) {
-            log("PostgreSQL: Data successfully committed to DB.");
-        }
-        log(`Records for Patient ID: ${result.patient_id} categorized.`);
-        
-        // Trigger data refresh in dashboard
-        setRefreshTrigger(prev => prev + 1);
 
+        const result = await ingestMedicalRecord(patientId, files, activeKey);
+        setRefreshTrigger(prev => prev + 1);
+        setShowUploadModal(false);
+        setActiveNav('dashboard');
+        return result;
     } catch (error) {
-        log(`Critical Error: ${error.message}`);
+        setUploadError(error.message);
+        throw error;
     } finally {
-        setIsProcessing(false);
+        setIsSubmittingUpload(false);
     }
   };
 
@@ -116,8 +82,13 @@ function App() {
     <div className="flex h-screen bg-background text-foreground overflow-hidden font-sans relative">
       <UploadModal 
         show={showUploadModal} 
-        onClose={() => setShowUploadModal(false)} 
+        onClose={() => {
+          setShowUploadModal(false);
+          setUploadError('');
+        }}
         onStartProcess={handleStartProcess} 
+        isSubmitting={isSubmittingUpload}
+        submissionError={uploadError}
       />
 
       <Sidebar activeNav={activeNav} setActiveNav={setActiveNav} />
@@ -136,9 +107,11 @@ function App() {
            </div>
         ) : (
           <DashboardPage 
-            onUploadClick={() => setShowUploadModal(true)} 
-            isProcessing={isProcessing} 
-            logs={logs} 
+            onUploadClick={() => {
+              setUploadError('');
+              setShowUploadModal(true);
+            }} 
+            isSubmittingUpload={isSubmittingUpload}
             refreshTrigger={refreshTrigger}
           />
         )}

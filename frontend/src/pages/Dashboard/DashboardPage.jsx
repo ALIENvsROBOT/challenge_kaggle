@@ -1,39 +1,43 @@
 import React from 'react';
 import { Upload, Activity } from 'lucide-react';
 import StatsGrid from './StatsGrid';
-import ActivityLog from './ActivityLog';
+import SessionStatusPanel from './SessionStatusPanel';
 import RecentActivity from './RecentActivity';
+import { fetchSubmissions, getStoredApiKeys } from '../../services/api';
 
-const DashboardPage = ({ onUploadClick, isProcessing, logs, refreshTrigger }) => {
+const DashboardPage = ({ onUploadClick, isSubmittingUpload, refreshTrigger }) => {
   const [activeCount, setActiveCount] = React.useState(0);
+  const [sessions, setSessions] = React.useState([]);
+  const [loadingSessions, setLoadingSessions] = React.useState(true);
 
-  // Fetch Stats dynamically
+  const loadSessions = React.useCallback(async () => {
+    try {
+      const keys = getStoredApiKeys();
+      if (keys.length === 0) {
+        setSessions([]);
+        setActiveCount(0);
+        return;
+      }
+
+      const data = await fetchSubmissions(keys[0].key, 20);
+      setSessions(data);
+      setActiveCount(data.filter(item => item.status === 'queued' || item.status === 'processing').length);
+    } catch (error) {
+      console.error("Failed to load dashboard sessions:", error);
+    } finally {
+      setLoadingSessions(false);
+    }
+  }, []);
+
   React.useEffect(() => {
-     let interval;
-     const checkStats = async () => {
-        try {
-           const keys = JSON.parse(localStorage.getItem('medgemma_api_keys') || '[]');
-           if (keys.length > 0) {
-              const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-              const res = await fetch(`${API_URL}/api/v1/submissions?limit=50`, {
-                 headers: { 'Authorization': `Bearer ${keys[0].key}` }
-              });
-              const data = await res.json();
-              const now = new Date();
-              const todayCount = data.filter(d => {
-                 const t = new Date(d.created_at.endsWith('Z') ? d.created_at : `${d.created_at}Z`);
-                 return (now - t) < 24 * 60 * 60 * 1000;
-              }).length;
-              setActiveCount(todayCount);
-           }
-        } catch (e) {
-           console.error(e);
-        }
-     };
-     checkStats();
-     interval = setInterval(checkStats, 5000); // Auto-refresh every 5s
-     return () => clearInterval(interval);
-  }, [refreshTrigger, isProcessing]);
+    loadSessions();
+    const interval = setInterval(loadSessions, 4000);
+    return () => clearInterval(interval);
+  }, [loadSessions, refreshTrigger]);
+
+  const heroMessage = activeCount > 0
+    ? `${activeCount} active ingestion session${activeCount !== 1 ? 's are' : ' is'} currently running.`
+    : 'No active ingestion sessions. The pipeline is ready for the next upload.';
 
   return (
     <div className="flex-1 overflow-auto p-8 space-y-6 custom-scrollbar">
@@ -44,26 +48,25 @@ const DashboardPage = ({ onUploadClick, isProcessing, logs, refreshTrigger }) =>
             Good evening, <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-emerald-200">Dr. Gowtham Sridhar</span>
           </h1>
           <p className="text-muted-foreground text-lg">
-            The system is ready. <span className="text-white font-medium">{activeCount} active patient stream{activeCount !== 1 ? 's' : ''}</span> require your attention.
+            The system is ready. <span className="text-white font-medium">{heroMessage}</span>
           </p>
         </div>
         
         <button 
           onClick={onUploadClick}
-          disabled={isProcessing}
-          className="group relative px-8 py-4 rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-lg shadow-primary/25 transition-all active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed flex items-center gap-3"
+          className="group relative px-8 py-4 rounded-full bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-lg shadow-primary/25 transition-all active:scale-95 flex items-center gap-3"
         >
           <div className="absolute inset-0 bg-white/20 rounded-full blur opacity-0 group-hover:opacity-100 transition-opacity"></div>
-          {isProcessing ? <Activity className="animate-spin" size={20} /> : <Upload size={20} />}
-          <span>{isProcessing ? 'Analyzing Data...' : 'Upload Patient Records'}</span>
+          {isSubmittingUpload ? <Activity className="animate-spin" size={20} /> : <Upload size={20} />}
+          <span>{isSubmittingUpload ? 'Queueing Session...' : activeCount > 0 ? 'Queue Another Session' : 'Upload Patient Records'}</span>
         </button>
       </div>
 
       <StatsGrid />
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 h-[500px]">
-        <ActivityLog logs={logs} isProcessing={isProcessing} />
-        <RecentActivity refreshTrigger={refreshTrigger} />
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 min-h-[500px]">
+        <SessionStatusPanel sessions={sessions} loading={loadingSessions} />
+        <RecentActivity submissions={sessions} loading={loadingSessions} onRefresh={loadSessions} />
       </div>
     </div>
   );
