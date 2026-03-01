@@ -35,21 +35,14 @@ const DashboardPage = ({ onUploadClick, isSubmittingUpload, refreshTrigger }) =>
     return () => clearInterval(interval);
   }, [loadSessions, refreshTrigger]);
 
-  const heroMessage = activeCount > 0
-    ? `${activeCount} active ingestion session${activeCount !== 1 ? 's are' : ' is'} currently running.`
-    : 'No active ingestion sessions. The pipeline is ready for the next upload.';
-
   return (
-    <div className="flex-1 overflow-auto p-8 space-y-6 custom-scrollbar">
+    <div className="flex-1 overflow-auto px-8 pt-2 pb-8 space-y-5 custom-scrollbar">
       {/* Hero Section */}
-      <div className="flex flex-col xl:flex-row items-start xl:items-end justify-between gap-6">
+      <div className="flex flex-col xl:flex-row items-start xl:items-center justify-between gap-4">
         <div className="max-w-2xl"> 
-          <h1 className="text-4xl font-bold text-white mb-2 leading-tight">
+          <h1 className="text-4xl font-bold text-white leading-tight">
             Good evening, <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-emerald-200">Dr. Gowtham Sridhar</span>
           </h1>
-          <p className="text-muted-foreground text-lg">
-            The system is ready. <span className="text-white font-medium">{heroMessage}</span>
-          </p>
         </div>
         
         <button 
@@ -64,7 +57,7 @@ const DashboardPage = ({ onUploadClick, isSubmittingUpload, refreshTrigger }) =>
 
       <StatsGrid />
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 min-h-[500px]">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 h-[520px] min-h-0">
         <SessionStatusPanel sessions={sessions} loading={loadingSessions} />
         <RecentActivity submissions={sessions} loading={loadingSessions} onRefresh={loadSessions} />
       </div>

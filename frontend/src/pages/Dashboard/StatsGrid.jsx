@@ -28,10 +28,6 @@ const StatsGrid = () => {
             
             <div className="overflow-hidden">
               <div className="text-xl font-bold text-white tracking-tight truncate">{stat.value}</div>
-              <div className="text-xs text-muted-foreground flex items-center gap-1 truncate">
-                <span className="font-semibold text-white/30 uppercase tracking-tighter text-[10px]">{stat.label}:</span> 
-                {stat.unit} 
-              </div>
             </div>
           </div>
         </Motion.div>

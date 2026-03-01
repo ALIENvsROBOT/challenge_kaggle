@@ -68,7 +68,7 @@ const RecentActivity = ({ submissions = [], loading = false, onRefresh }) => {
 
   return (
     <>
-      <div className="glass-card rounded-3xl flex flex-col overflow-hidden">
+      <div className="glass-card rounded-3xl flex flex-col overflow-hidden h-full min-h-0">
         <div className="px-6 py-5 border-b border-white/5 flex items-center justify-between bg-white/5">
           <h3 className="font-semibold text-white flex items-center gap-2">
             <FileText size={18} className="text-accent" />
@@ -77,7 +77,7 @@ const RecentActivity = ({ submissions = [], loading = false, onRefresh }) => {
           <button className="text-xs text-primary hover:text-primary/80 transition-colors">View Full Archive</button>
         </div>
         
-        <div className="flex-1 overflow-auto p-3 custom-scrollbar">
+        <div className="flex-1 min-h-0 overflow-auto p-3 custom-scrollbar">
           {loading && submissions.length === 0 ? (
               <div className="h-full flex items-center justify-center text-muted-foreground/50 text-sm">
                   <Activity className="animate-spin mr-2" size={16} /> Loading records...

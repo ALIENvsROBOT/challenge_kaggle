@@ -53,6 +53,7 @@ from backend.medgemma.status import (
 import secrets
 from backend.medgemma.persistence import (
     init_db, 
+    close_db_pool,
     save_submission, 
     get_submission, 
     update_submission,
@@ -88,6 +89,7 @@ app = FastAPI(title=API_TITLE, version=API_VERSION)
 @app.on_event("shutdown")
 def shutdown_processing_executor():
     processing_executor.shutdown(wait=False, cancel_futures=True)
+    close_db_pool()
 
 # Serve uploaded files as static assets
 app.mount("/static", StaticFiles(directory="uploaded_files"), name="static")

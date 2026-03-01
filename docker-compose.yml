@@ -39,6 +39,8 @@ services:
     env_file: .env
     environment:
       - BACKEND_URL=${BACKEND_URL:-http://localhost:8001}
+      - POSTGRES_POOL_MIN_CONN=${POSTGRES_POOL_MIN_CONN:-1}
+      - POSTGRES_POOL_MAX_CONN=${POSTGRES_POOL_MAX_CONN:-12}
     ports:
       - "${BACKEND_PORT:-8001}:8000"
     volumes:
