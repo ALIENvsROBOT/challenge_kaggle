@@ -9,3 +9,4 @@ temp_output.log
 # Data and Artifacts
 uploaded_files/*
 !uploaded_files/.gitkeep
+AGENTS.md
